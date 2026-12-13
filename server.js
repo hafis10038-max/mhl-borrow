@@ -2,30 +2,67 @@ const express = require('express');
 const sqlite3 = require('sqlite3').verbose();
 const cors = require('cors');
 const cron = require('node-cron');
-const moment = require('moment');
 const path = require('path');
+const nodemailer = require('nodemailer');
 
 const app = express();
 app.use(cors({ limit: '50mb' }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
-app.use(express.static(path.join(__dirname, 'public'))); 
+app.use(express.static(path.join(__dirname, 'public')));
 
 const db = new sqlite3.Database('./database.sqlite', (err) => {
-    if (err) console.error(err.message);
-    console.log('✅ เชื่อมต่อฐานข้อมูลสำเร็จ');
+    if (err) console.error('❌ เชื่อมต่อฐานข้อมูลล้มเหลว:', err.message);
+    else console.log('✅ เชื่อมต่อฐานข้อมูลสำเร็จ');
 });
 
-// ตารางคลังอุปกรณ์ 
+// ตั้งค่าตัวแปรระบบ (อ่านจาก Environment Variables บน Render)
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'tsu1234';
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'TSU_ADMIN_TOKEN_2026';
+const gmailUser = process.env.GMAIL_USER;
+const gmailPass = process.env.GMAIL_APP_PASSWORD;
+const adminNotifyEmail = process.env.NOTIFY_EMAIL || 'ruttanapol.g@tsu.ac.th';
+
+// ตั้งค่า Gmail Transporter
+const transporter = (gmailUser && gmailPass)
+    ? nodemailer.createTransport({
+        service: 'gmail',
+        auth: {
+            user: gmailUser,
+            pass: gmailPass
+        }
+    })
+    : null;
+
+if (transporter) {
+    transporter.verify((err) => {
+        if (err) console.error('❌ Gmail SMTP ไม่พร้อมใช้งาน:', err.message);
+        else console.log('✅ Gmail SMTP พร้อมส่งอีเมลแจ้งเตือน');
+    });
+} else {
+    console.warn('⚠️ ยังไม่ได้ตั้งค่า GMAIL_USER หรือ GMAIL_APP_PASSWORD ใน Environment Variables');
+}
+
+// Middleware ตรวจสอบสิทธิ์แอดมิน
+function requireAdmin(req, res, next) {
+    const authHeader = req.headers['authorization'] || '';
+    const token = authHeader.replace('Bearer ', '').trim();
+    if (token !== ADMIN_TOKEN) {
+        return res.status(401).json({ success: false, message: 'ไม่มีสิทธิ์เข้าถึง กรุณาเข้าสู่ระบบแอดมิน' });
+    }
+    next();
+}
+
+// ตารางคลังอุปกรณ์
 db.run(`CREATE TABLE IF NOT EXISTS inventory (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT,
     detail TEXT,
     quantity INTEGER DEFAULT 1
 )`);
-db.run(`ALTER TABLE inventory ADD COLUMN quantity INTEGER DEFAULT 1`, (err) => {});
+db.run(`ALTER TABLE inventory ADD COLUMN quantity INTEGER DEFAULT 1`, () => {});
 
-// ตารางประวัติการยืม 
+// ตารางประวัติการยืม
 db.run(`CREATE TABLE IF NOT EXISTS records (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     fullName TEXT,
@@ -41,42 +78,45 @@ db.run(`CREATE TABLE IF NOT EXISTS records (
     status TEXT,
     returnedAt TEXT
 )`);
-db.run(`ALTER TABLE records ADD COLUMN returnedAt TEXT`, (err) => {});
-db.run(`ALTER TABLE records ADD COLUMN borrowQty INTEGER DEFAULT 1`, (err) => {});
+db.run(`ALTER TABLE records ADD COLUMN returnedAt TEXT`, () => {});
+db.run(`ALTER TABLE records ADD COLUMN borrowQty INTEGER DEFAULT 1`, () => {});
 
 // ล็อกอิน Admin
 app.post('/api/login', (req, res) => {
     const { password } = req.body;
-    if (password === 'tsu1234') {
-        res.json({ success: true, token: 'TSU_ADMIN_TOKEN' });
+    if (password === ADMIN_PASSWORD) {
+        res.json({ success: true, token: ADMIN_TOKEN });
     } else {
         res.status(401).json({ success: false, message: 'รหัสผ่านไม่ถูกต้อง' });
     }
 });
 
-// ดึงรายการอุปกรณ์ 
+// ดึงรายการอุปกรณ์และคำนวณจำนวนคงเหลือ (เปิดให้หน้าแรกดึงได้)
 app.get('/api/items', (req, res) => {
     db.all(`SELECT * FROM inventory ORDER BY id DESC`, [], (err, items) => {
         if (err) return res.status(500).json({ error: err.message });
-        
+
         db.all(`SELECT items, borrowQty FROM records WHERE status = 'pending'`, [], (err, rows) => {
             if (err) return res.status(500).json({ error: err.message });
-            
+
             const result = items.map(item => {
                 const borrowedCount = rows
-                    .filter(r => r.items === item.name || r.items.startsWith(item.name + ' (จำนวน:'))
-                    .reduce((sum, r) => sum + (r.borrowQty || 1), 0);
-                
-                const qty = item.quantity || 1;
-                const availableCount = qty - borrowedCount;
-                
+                    .filter(r => {
+                        const recItem = (r.items || '').trim();
+                        return recItem === item.name || recItem.startsWith(`${item.name} (`);
+                    })
+                    .reduce((sum, r) => sum + (parseInt(r.borrowQty, 10) || 1), 0);
+
+                const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+                const availableCount = Math.max(0, qty - borrowedCount);
+
                 return {
                     id: item.id,
                     name: item.name,
                     detail: item.detail,
                     quantity: qty,
-                    isAvailable: availableCount > 0, 
-                    availableCount: availableCount
+                    isAvailable: availableCount > 0,
+                    availableCount
                 };
             });
             res.json(result);
@@ -85,77 +125,125 @@ app.get('/api/items', (req, res) => {
 });
 
 // Admin: เพิ่มของ
-app.post('/api/inventory', (req, res) => {
+app.post('/api/inventory', requireAdmin, (req, res) => {
     const { name, detail, quantity } = req.body;
-    db.run(`INSERT INTO inventory (name, detail, quantity) VALUES (?, ?, ?)`, 
-        [name, detail || '', quantity || 1], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json({ success: true, id: this.lastID });
-    });
+    const qty = Math.max(1, parseInt(quantity, 10) || 1);
+    db.run(`INSERT INTO inventory (name, detail, quantity) VALUES (?, ?, ?)`,
+        [name, detail || '', qty], function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ success: true, id: this.lastID });
+        });
 });
 
-// Admin: แก้ไขอุปกรณ์ 
-app.put('/api/inventory/:id', (req, res) => {
+// Admin: แก้ไขอุปกรณ์
+app.put('/api/inventory/:id', requireAdmin, (req, res) => {
     const { name, detail, quantity } = req.body;
-    db.run(`UPDATE inventory SET name = ?, detail = ?, quantity = ? WHERE id = ?`, 
-        [name, detail || '', quantity || 1, req.params.id], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json({ success: true });
-    });
+    const qty = Math.max(1, parseInt(quantity, 10) || 1);
+    db.run(`UPDATE inventory SET name = ?, detail = ?, quantity = ? WHERE id = ?`,
+        [name, detail || '', qty, req.params.id], function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ success: true });
+        });
 });
 
 // Admin: ลบของ
-app.delete('/api/inventory/:id', (req, res) => {
-    db.run(`DELETE FROM inventory WHERE id = ?`, [req.params.id], function(err) {
+app.delete('/api/inventory/:id', requireAdmin, (req, res) => {
+    db.run(`DELETE FROM inventory WHERE id = ?`, [req.params.id], function (err) {
         if (err) return res.status(500).json({ error: err.message });
         res.json({ success: true });
     });
 });
 
-// 🟢 ยืนยันการยืมของ (เอา Nodemailer ออก ตัดจบแค่บันทึกลงฐานข้อมูล)
+// ยืนยันการยืมของ + ส่งอีเมลแจ้งเตือนเข้า Gmail
 app.post('/api/borrow', (req, res) => {
-    let { fullName, email, faculty, studentId, phone, items, borrowQty, borrowDate, returnDate, photoData } = req.body;
-    const cleanEmail = email.trim(); 
-    const finalQty = borrowQty || 1;
-    
-    const sql = `INSERT INTO records (fullName, email, faculty, studentId, phone, items, borrowQty, borrowDate, returnDate, photoData, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`;
-    
-    db.run(sql, [fullName, cleanEmail, faculty, studentId || '-', phone, items, finalQty, borrowDate, returnDate, photoData], function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        
-        res.json({ success: true });
-    });
+    const {
+        fullName,
+        email,
+        faculty,
+        studentId,
+        phone,
+        items,
+        borrowQty,
+        borrowDate,
+        returnDate,
+        photoData
+    } = req.body;
+
+    const cleanEmail = (email || '').trim();
+    const finalQty = Math.max(1, parseInt(borrowQty, 10) || 1);
+
+    const sql = `INSERT INTO records
+        (fullName, email, faculty, studentId, phone, items, borrowQty, borrowDate, returnDate, photoData, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`;
+
+    db.run(
+        sql,
+        [fullName, cleanEmail, faculty, studentId || '-', phone, items, finalQty, borrowDate, returnDate, photoData],
+        async function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+
+            let emailSent = false;
+            let emailError = null;
+
+            if (transporter) {
+                const recipients = [adminNotifyEmail, cleanEmail].filter(Boolean).join(', ');
+                try {
+                    await transporter.sendMail({
+                        from: `"ระบบยืมของ TSU" <${gmailUser}>`,
+                        to: recipients,
+                        subject: `แจ้งเตือนการยืมอุปกรณ์: ${items}`,
+                        text: [
+                            `มีการบันทึกคำขอยืมอุปกรณ์ใหม่ในระบบ`,
+                            `----------------------------------------`,
+                            `ผู้ยืม: ${fullName}`,
+                            `คณะ/หน่วยงาน: ${faculty}`,
+                            `รหัสนิสิต: ${studentId || '-'}`,
+                            `เบอร์โทร: ${phone}`,
+                            `อีเมลผู้ยืม: ${cleanEmail || '-'}`,
+                            `รายการที่ยืม: ${items}`,
+                            `จำนวน: ${finalQty} ชิ้น`,
+                            `วันที่ยืม: ${borrowDate}`,
+                            `กำหนดคืน: ${returnDate}`
+                        ].join('\n')
+                    });
+                    emailSent = true;
+                    console.log('📧 ส่งอีเมลแจ้งเตือนสำเร็จไปยัง:', recipients);
+                } catch (mailErr) {
+                    emailError = mailErr.message;
+                    console.error('❌ ส่งอีเมลไม่สำเร็จ:', mailErr.message);
+                }
+            }
+
+            res.json({ success: true, id: this.lastID, emailSent, emailError });
+        }
+    );
 });
 
-app.get('/api/records', (req, res) => {
+// Admin: ดึงประวัติการยืม
+app.get('/api/records', requireAdmin, (req, res) => {
     db.all(`SELECT * FROM records ORDER BY id DESC`, [], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
         res.json(rows);
     });
 });
 
-// Admin กดรับคืน 
-app.put('/api/return/:id', (req, res) => {
+// Admin: กดรับคืน
+app.put('/api/return/:id', requireAdmin, (req, res) => {
     const returnedTime = new Date().toISOString();
-    db.run(`UPDATE records SET status = 'returned', returnedAt = ? WHERE id = ?`, [returnedTime, req.params.id], function(err) {
+    db.run(`UPDATE records SET status = 'returned', returnedAt = ? WHERE id = ?`, [returnedTime, req.params.id], function (err) {
         if (err) return res.status(500).json({ error: err.message });
         res.json({ success: true });
     });
 });
 
-// ==========================================
-// ระบบทำงานอัตโนมัติ (Cron Jobs)
-// ==========================================
-
-// 1. ระบบลบประวัติ 24 ชม. 
+// ระบบลบประวัติการคืนที่เกิน 24 ชั่วโมงทุกชั่วโมง
 cron.schedule('0 * * * *', () => {
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-    
-    db.run(`DELETE FROM records WHERE status = 'returned' AND returnedAt < ?`, [twentyFourHoursAgo], function(err) {
-        if (err) console.error("❌ Error auto-deleting:", err.message);
-        else if (this.changes > 0) console.log(`🗑️ ลบประวัติการคืนที่เกิน 24 ชม. อัตโนมัติสำเร็จจำนวน ${this.changes} รายการ`);
+    db.run(`DELETE FROM records WHERE status = 'returned' AND returnedAt < ?`, [twentyFourHoursAgo], function (err) {
+        if (err) console.error('❌ Error auto-deleting:', err.message);
+        else if (this.changes > 0) console.log(`🗑️ ลบประวัติการคืนที่เกิน 24 ชม. อัตโนมัติ ${this.changes} รายการ`);
     });
 });
 
-// เปลี่ยน PORT เป็นค่าจาก Render หรือ 3000
-app.listen(process.env.PORT || 3000, () => console.log('🚀 TSU Server running at port ' + (process.env.PORT || 3000)));
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`🚀 TSU Server running at port ${PORT}`));
