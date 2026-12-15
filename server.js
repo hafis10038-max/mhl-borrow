@@ -18,17 +18,16 @@ const db = new sqlite3.Database('./database.sqlite', (err) => {
 // ตั้งค่าตัวแปรระบบ (อ่านจาก Environment Variables บน Render)
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'tsu1234';
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'TSU_ADMIN_TOKEN_2026';
-const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
-const senderEmail = (process.env.SENDER_EMAIL || 'onboarding@resend.dev').trim();
+const googleScriptUrl = (process.env.GOOGLE_SCRIPT_URL || '').trim();
 const adminNotifyEmail = (process.env.NOTIFY_EMAIL || 'ruttanapol.g@tsu.ac.th').trim();
 
-if (resendApiKey) {
-    console.log('✅ พร้อมส่งอีเมลแจ้งเตือนผ่าน Resend API');
+if (googleScriptUrl) {
+    console.log('✅ พร้อมส่งอีเมลแจ้งเตือนผ่าน Google Apps Script');
 } else {
-    console.warn('⚠️ ยังไม่ได้ตั้งค่า RESEND_API_KEY ใน Environment Variables');
+    console.warn('⚠️ ยังไม่ได้ตั้งค่า GOOGLE_SCRIPT_URL ใน Environment Variables');
 }
 
-async function sendBorrowNotificationEmail({
+async function sendEmailViaGoogleScript({
     fullName,
     cleanEmail,
     faculty,
@@ -39,16 +38,14 @@ async function sendBorrowNotificationEmail({
     borrowDate,
     returnDate
 }) {
-    if (!resendApiKey) return false;
+    if (!googleScriptUrl) return false;
 
-    const isSandboxSender = senderEmail.endsWith('@resend.dev');
-    const toList = isSandboxSender
-        ? [adminNotifyEmail].filter(Boolean)
-        : [adminNotifyEmail, cleanEmail]
-            .filter(Boolean)
-            .filter((addr, idx, arr) => arr.indexOf(addr) === idx);
+    const recipients = [adminNotifyEmail, cleanEmail]
+        .filter(Boolean)
+        .filter((addr, idx, arr) => arr.indexOf(addr) === idx)
+        .join(', ');
 
-    if (toList.length === 0) return false;
+    if (!recipients) return false;
 
     const textContent = [
         `มีการบันทึกคำขอยืมอุปกรณ์ใหม่ในระบบ`,
@@ -64,15 +61,11 @@ async function sendBorrowNotificationEmail({
         `กำหนดคืน: ${returnDate}`
     ].join('\n');
 
-    const response = await fetch('https://api.resend.com/emails', {
+    const response = await fetch(googleScriptUrl, {
         method: 'POST',
-        headers: {
-            'Authorization': `Bearer ${resendApiKey}`,
-            'Content-Type': 'application/json'
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-            from: `ระบบยืมของ TSU <${senderEmail}>`,
-            to: toList,
+            to: recipients,
             subject: `แจ้งเตือนการยืมอุปกรณ์: ${items}`,
             text: textContent
         })
@@ -81,6 +74,11 @@ async function sendBorrowNotificationEmail({
     if (!response.ok) {
         const errBody = await response.text();
         throw new Error(`HTTP ${response.status}: ${errBody}`);
+    }
+
+    const result = await response.json();
+    if (!result.success) {
+        throw new Error(result.error || 'Google Script ส่งเมลไม่สำเร็จ');
     }
 
     return true;
@@ -197,7 +195,7 @@ app.delete('/api/inventory/:id', requireAdmin, (req, res) => {
     });
 });
 
-// ยืนยันการยืมของ + ส่งอีเมลแจ้งเตือนผ่าน Resend API แบบเบื้องหลัง
+// ยืนยันการยืมของ + ส่งอีเมลแจ้งเตือนผ่าน Google Apps Script แบบเบื้องหลัง
 app.post('/api/borrow', (req, res) => {
     const {
         fullName,
@@ -226,11 +224,11 @@ app.post('/api/borrow', (req, res) => {
             if (err) return res.status(500).json({ error: err.message });
 
             const recordId = this.lastID;
-            const emailConfigured = Boolean(resendApiKey);
+            const emailConfigured = Boolean(googleScriptUrl);
             res.json({ success: true, id: recordId, emailQueued: emailConfigured });
 
             if (emailConfigured) {
-                sendBorrowNotificationEmail({
+                sendEmailViaGoogleScript({
                     fullName,
                     cleanEmail,
                     faculty,
@@ -242,10 +240,10 @@ app.post('/api/borrow', (req, res) => {
                     returnDate
                 })
                     .then(() => {
-                        console.log('📧 ส่งอีเมลแจ้งเตือนผ่าน Resend สำเร็จ');
+                        console.log('📧 ส่งอีเมลผ่าน Google Apps Script สำเร็จ');
                     })
                     .catch((mailErr) => {
-                        console.error('❌ ส่งอีเมล Resend ไม่สำเร็จ:', mailErr.message);
+                        console.error('❌ ส่งอีเมลผ่าน Google Script ไม่สำเร็จ:', mailErr.message);
                     });
             }
         }
