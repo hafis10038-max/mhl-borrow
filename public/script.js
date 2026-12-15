@@ -1,11 +1,3 @@
-function getAuthHeaders() {
-    const token = localStorage.getItem('tsu_auth') || '';
-    return {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-    };
-}
-
 document.addEventListener('DOMContentLoaded', () => {
     // 1. หน้า Login
     const loginForm = document.getElementById('loginForm');
@@ -36,19 +28,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const returnDateInput = document.getElementById('returnDate');
         if (returnDateInput) returnDateInput.min = new Date().toISOString().split('T')[0];
-
-        const regQtyInput = document.getElementById('regularBorrowQty');
-        if (regQtyInput) {
-            regQtyInput.addEventListener('input', () => {
-                const maxVal = parseInt(regQtyInput.max, 10);
-                const curVal = parseInt(regQtyInput.value, 10);
-                if (!isNaN(maxVal) && maxVal > 0 && curVal > maxVal) {
-                    regQtyInput.value = maxVal;
-                } else if (!isNaN(curVal) && curVal < 1) {
-                    regQtyInput.value = 1;
-                }
-            });
-        }
 
         const photoInput = document.getElementById('itemPhoto');
         let selectedFileBase64 = "";
@@ -97,13 +76,13 @@ document.addEventListener('DOMContentLoaded', () => {
             let finalQty = 1;
 
             if (selectedItemValue === 'other') {
-                const oName = document.getElementById('otherItemName').value.trim();
+                const oName = document.getElementById('otherItemName').value;
                 const oQty = document.getElementById('otherItemQty').value;
-                finalQty = Math.max(1, parseInt(oQty, 10) || 1);
+                finalQty = parseInt(oQty) || 1;
                 finalItemName = `${oName} (จำนวน: ${finalQty} ชิ้น)`;
             } else {
-                const maxAllowed = regQtyInput ? (parseInt(regQtyInput.max, 10) || 1) : 1;
-                finalQty = regQtyInput ? Math.min(maxAllowed, Math.max(1, parseInt(regQtyInput.value, 10) || 1)) : 1;
+                const regQtyInput = document.getElementById('regularBorrowQty');
+                finalQty = regQtyInput ? parseInt(regQtyInput.value) || 1 : 1;
                 finalItemName = `${selectedItemValue} (จำนวน: ${finalQty} ชิ้น)`;
             }
 
@@ -131,7 +110,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (res.ok && data.success) {
                     const msg = data.emailQueued
                         ? 'บันทึกข้อมูลเรียบร้อย ระบบกำลังส่งอีเมลแจ้งเตือน'
-                        : 'บันทึกข้อมูลเรียบร้อย (ยังไม่ได้ตั้งค่าอีเมลแจ้งเตือน)';
+                        : 'บันทึกข้อมูลเรียบร้อย';
                     selectedFileBase64 = "";
                     Swal.fire('สำเร็จ', msg, 'success').then(() => {
                         cancelBorrow();
@@ -146,13 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    if (document.getElementById('inventoryTableBody')) {
-        if (!localStorage.getItem('tsu_auth')) {
-            window.location.href = 'login.html';
-            return;
-        }
-        loadAdminData();
-    }
+    if (document.getElementById('inventoryTableBody')) { loadAdminData(); }
 });
 
 function saveUserInfo() {
@@ -229,7 +202,6 @@ function selectItemToBorrow(name, maxAvailable = 1) {
         if (regularQtyContainer) regularQtyContainer.style.display = 'none';
         if (regularQtyInput) regularQtyInput.required = false;
     } else {
-        const safeMax = Math.max(1, parseInt(maxAvailable, 10) || 1);
         document.getElementById('selectedItemName').value = name;
         document.getElementById('selectedItemTitle').innerText = 'กำลังเลือก: ' + name;
 
@@ -240,9 +212,8 @@ function selectItemToBorrow(name, maxAvailable = 1) {
         if (regularQtyContainer) regularQtyContainer.style.display = 'block';
         if (regularQtyInput) {
             regularQtyInput.required = true;
-            regularQtyInput.min = 1;
-            regularQtyInput.max = safeMax;
             regularQtyInput.value = 1;
+            regularQtyInput.max = maxAvailable;
         }
     }
 
@@ -287,11 +258,7 @@ async function loadAdminData() {
         `;
     });
 
-    const recRes = await fetch('/api/records', { headers: getAuthHeaders() });
-    if (recRes.status === 401) {
-        logout();
-        return;
-    }
+    const recRes = await fetch('/api/records');
     const records = await recRes.json();
     const recBody = document.getElementById('recordsTableBody');
     recBody.innerHTML = '';
@@ -335,21 +302,19 @@ async function editItem(id, oldName, oldDetail, oldQty) {
             const detail = document.getElementById('edit-detail').value;
             const quantity = document.getElementById('edit-qty').value;
             if (!name) { Swal.showValidationMessage('กรุณาใส่ชื่ออุปกรณ์'); return false; }
-            return { name, detail, quantity: parseInt(quantity, 10) || 1 };
+            return { name, detail, quantity: parseInt(quantity) || 1 };
         }
     });
 
     if (formValues) {
         const res = await fetch(`/api/inventory/${id}`, {
             method: 'PUT',
-            headers: getAuthHeaders(),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(formValues)
         });
         if (res.ok) {
             Swal.fire('สำเร็จ', 'อัปเดตข้อมูลเรียบร้อย', 'success');
             loadAdminData();
-        } else {
-            Swal.fire('ข้อผิดพลาด', 'ไม่มีสิทธิ์หรืออัปเดตไม่สำเร็จ', 'error');
         }
     }
 }
@@ -369,44 +334,34 @@ async function openAddItemModal() {
             const detail = document.getElementById('swal-detail').value;
             const quantity = document.getElementById('swal-qty').value;
             if (!name) { Swal.showValidationMessage('ใส่ชื่ออุปกรณ์ด้วยครับ'); return false; }
-            return { name, detail, quantity: parseInt(quantity, 10) || 1 };
+            return { name, detail, quantity: parseInt(quantity) || 1 };
         }
     });
 
     if (formValues) {
         const res = await fetch('/api/inventory', {
             method: 'POST',
-            headers: getAuthHeaders(),
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(formValues)
         });
         if (res.ok) {
             Swal.fire('สำเร็จ', 'เพิ่มเข้าสู่ระบบแล้ว', 'success');
             loadAdminData();
-        } else {
-            Swal.fire('ข้อผิดพลาด', 'ไม่มีสิทธิ์หรือเพิ่มข้อมูลไม่สำเร็จ', 'error');
         }
     }
 }
 
 async function deleteItem(id) {
     if (confirm('ลบอุปกรณ์นี้หรือไม่?')) {
-        const res = await fetch(`/api/inventory/${id}`, {
-            method: 'DELETE',
-            headers: getAuthHeaders()
-        });
-        if (res.ok) loadAdminData();
+        await fetch(`/api/inventory/${id}`, { method: 'DELETE' });
+        loadAdminData();
     }
 }
 
 async function returnItem(id) {
-    const res = await fetch(`/api/return/${id}`, {
-        method: 'PUT',
-        headers: getAuthHeaders()
-    });
-    if (res.ok) {
-        Swal.fire('สำเร็จ', 'รับคืนแล้ว', 'success');
-        loadAdminData();
-    }
+    await fetch(`/api/return/${id}`, { method: 'PUT' });
+    Swal.fire('สำเร็จ', 'รับคืนแล้ว', 'success');
+    loadAdminData();
 }
 
 window.logout = function () {
