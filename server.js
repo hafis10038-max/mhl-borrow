@@ -2,6 +2,7 @@ const express = require('express');
 const sqlite3 = require('sqlite3').verbose();
 const cors = require('cors');
 const cron = require('node-cron');
+const moment = require('moment');
 const path = require('path');
 
 const app = express();
@@ -15,9 +16,8 @@ const db = new sqlite3.Database('./database.sqlite', (err) => {
     else console.log('✅ เชื่อมต่อฐานข้อมูลสำเร็จ');
 });
 
-// ตั้งค่าตัวแปรระบบ (อ่านจาก Environment Variables บน Render)
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'tsu1234';
-const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'TSU_ADMIN_TOKEN_2026';
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'TSU_ADMIN_TOKEN';
 const googleScriptUrl = (process.env.GOOGLE_SCRIPT_URL || '').trim();
 const adminNotifyEmail = (process.env.NOTIFY_EMAIL || 'ruttanapol.g@tsu.ac.th').trim();
 
@@ -84,16 +84,6 @@ async function sendEmailViaGoogleScript({
     return true;
 }
 
-// Middleware ตรวจสอบสิทธิ์แอดมิน
-function requireAdmin(req, res, next) {
-    const authHeader = req.headers['authorization'] || '';
-    const token = authHeader.replace('Bearer ', '').trim();
-    if (token !== ADMIN_TOKEN) {
-        return res.status(401).json({ success: false, message: 'ไม่มีสิทธิ์เข้าถึง กรุณาเข้าสู่ระบบแอดมิน' });
-    }
-    next();
-}
-
 // ตารางคลังอุปกรณ์
 db.run(`CREATE TABLE IF NOT EXISTS inventory (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,7 +91,7 @@ db.run(`CREATE TABLE IF NOT EXISTS inventory (
     detail TEXT,
     quantity INTEGER DEFAULT 1
 )`);
-db.run(`ALTER TABLE inventory ADD COLUMN quantity INTEGER DEFAULT 1`, () => {});
+db.run(`ALTER TABLE inventory ADD COLUMN quantity INTEGER DEFAULT 1`, (err) => {});
 
 // ตารางประวัติการยืม
 db.run(`CREATE TABLE IF NOT EXISTS records (
@@ -119,8 +109,8 @@ db.run(`CREATE TABLE IF NOT EXISTS records (
     status TEXT,
     returnedAt TEXT
 )`);
-db.run(`ALTER TABLE records ADD COLUMN returnedAt TEXT`, () => {});
-db.run(`ALTER TABLE records ADD COLUMN borrowQty INTEGER DEFAULT 1`, () => {});
+db.run(`ALTER TABLE records ADD COLUMN returnedAt TEXT`, (err) => {});
+db.run(`ALTER TABLE records ADD COLUMN borrowQty INTEGER DEFAULT 1`, (err) => {});
 
 // ล็อกอิน Admin
 app.post('/api/login', (req, res) => {
@@ -132,7 +122,7 @@ app.post('/api/login', (req, res) => {
     }
 });
 
-// ดึงรายการอุปกรณ์และคำนวณจำนวนคงเหลือ
+// ดึงรายการอุปกรณ์
 app.get('/api/items', (req, res) => {
     db.all(`SELECT * FROM inventory ORDER BY id DESC`, [], (err, items) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -142,14 +132,11 @@ app.get('/api/items', (req, res) => {
 
             const result = items.map(item => {
                 const borrowedCount = rows
-                    .filter(r => {
-                        const recItem = (r.items || '').trim();
-                        return recItem === item.name || recItem.startsWith(`${item.name} (`);
-                    })
-                    .reduce((sum, r) => sum + (parseInt(r.borrowQty, 10) || 1), 0);
+                    .filter(r => r.items === item.name || r.items.startsWith(item.name + ' (จำนวน:'))
+                    .reduce((sum, r) => sum + (r.borrowQty || 1), 0);
 
-                const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
-                const availableCount = Math.max(0, qty - borrowedCount);
+                const qty = item.quantity || 1;
+                const availableCount = qty - borrowedCount;
 
                 return {
                     id: item.id,
@@ -157,7 +144,7 @@ app.get('/api/items', (req, res) => {
                     detail: item.detail,
                     quantity: qty,
                     isAvailable: availableCount > 0,
-                    availableCount
+                    availableCount: availableCount
                 };
             });
             res.json(result);
@@ -166,29 +153,27 @@ app.get('/api/items', (req, res) => {
 });
 
 // Admin: เพิ่มของ
-app.post('/api/inventory', requireAdmin, (req, res) => {
+app.post('/api/inventory', (req, res) => {
     const { name, detail, quantity } = req.body;
-    const qty = Math.max(1, parseInt(quantity, 10) || 1);
     db.run(`INSERT INTO inventory (name, detail, quantity) VALUES (?, ?, ?)`,
-        [name, detail || '', qty], function (err) {
+        [name, detail || '', quantity || 1], function (err) {
             if (err) return res.status(500).json({ error: err.message });
             res.json({ success: true, id: this.lastID });
         });
 });
 
 // Admin: แก้ไขอุปกรณ์
-app.put('/api/inventory/:id', requireAdmin, (req, res) => {
+app.put('/api/inventory/:id', (req, res) => {
     const { name, detail, quantity } = req.body;
-    const qty = Math.max(1, parseInt(quantity, 10) || 1);
     db.run(`UPDATE inventory SET name = ?, detail = ?, quantity = ? WHERE id = ?`,
-        [name, detail || '', qty, req.params.id], function (err) {
+        [name, detail || '', quantity || 1, req.params.id], function (err) {
             if (err) return res.status(500).json({ error: err.message });
             res.json({ success: true });
         });
 });
 
 // Admin: ลบของ
-app.delete('/api/inventory/:id', requireAdmin, (req, res) => {
+app.delete('/api/inventory/:id', (req, res) => {
     db.run(`DELETE FROM inventory WHERE id = ?`, [req.params.id], function (err) {
         if (err) return res.status(500).json({ error: err.message });
         res.json({ success: true });
@@ -197,69 +182,50 @@ app.delete('/api/inventory/:id', requireAdmin, (req, res) => {
 
 // ยืนยันการยืมของ + ส่งอีเมลแจ้งเตือนผ่าน Google Apps Script แบบเบื้องหลัง
 app.post('/api/borrow', (req, res) => {
-    const {
-        fullName,
-        email,
-        faculty,
-        studentId,
-        phone,
-        items,
-        borrowQty,
-        borrowDate,
-        returnDate,
-        photoData
-    } = req.body;
-
+    const { fullName, email, faculty, studentId, phone, items, borrowQty, borrowDate, returnDate, photoData } = req.body;
     const cleanEmail = (email || '').trim();
-    const finalQty = Math.max(1, parseInt(borrowQty, 10) || 1);
+    const finalQty = borrowQty || 1;
 
-    const sql = `INSERT INTO records
-        (fullName, email, faculty, studentId, phone, items, borrowQty, borrowDate, returnDate, photoData, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`;
+    const sql = `INSERT INTO records (fullName, email, faculty, studentId, phone, items, borrowQty, borrowDate, returnDate, photoData, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`;
 
-    db.run(
-        sql,
-        [fullName, cleanEmail, faculty, studentId || '-', phone, items, finalQty, borrowDate, returnDate, photoData],
-        function (err) {
-            if (err) return res.status(500).json({ error: err.message });
+    db.run(sql, [fullName, cleanEmail, faculty, studentId || '-', phone, items, finalQty, borrowDate, returnDate, photoData], function (err) {
+        if (err) return res.status(500).json({ error: err.message });
 
-            const recordId = this.lastID;
-            const emailConfigured = Boolean(googleScriptUrl);
-            res.json({ success: true, id: recordId, emailQueued: emailConfigured });
+        const recordId = this.lastID;
+        const emailQueued = Boolean(googleScriptUrl);
+        res.json({ success: true, id: recordId, emailQueued });
 
-            if (emailConfigured) {
-                sendEmailViaGoogleScript({
-                    fullName,
-                    cleanEmail,
-                    faculty,
-                    studentId,
-                    phone,
-                    items,
-                    finalQty,
-                    borrowDate,
-                    returnDate
+        if (emailQueued) {
+            sendEmailViaGoogleScript({
+                fullName,
+                cleanEmail,
+                faculty,
+                studentId,
+                phone,
+                items,
+                finalQty,
+                borrowDate,
+                returnDate
+            })
+                .then(() => {
+                    console.log('📧 ส่งอีเมลผ่าน Google Apps Script สำเร็จ');
                 })
-                    .then(() => {
-                        console.log('📧 ส่งอีเมลผ่าน Google Apps Script สำเร็จ');
-                    })
-                    .catch((mailErr) => {
-                        console.error('❌ ส่งอีเมลผ่าน Google Script ไม่สำเร็จ:', mailErr.message);
-                    });
-            }
+                .catch((mailErr) => {
+                    console.error('❌ ส่งอีเมลผ่าน Google Script ไม่สำเร็จ:', mailErr.message);
+                });
         }
-    );
+    });
 });
 
-// Admin: ดึงประวัติการยืม
-app.get('/api/records', requireAdmin, (req, res) => {
+app.get('/api/records', (req, res) => {
     db.all(`SELECT * FROM records ORDER BY id DESC`, [], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
         res.json(rows);
     });
 });
 
-// Admin: กดรับคืน
-app.put('/api/return/:id', requireAdmin, (req, res) => {
+// Admin กดรับคืน
+app.put('/api/return/:id', (req, res) => {
     const returnedTime = new Date().toISOString();
     db.run(`UPDATE records SET status = 'returned', returnedAt = ? WHERE id = ?`, [returnedTime, req.params.id], function (err) {
         if (err) return res.status(500).json({ error: err.message });
@@ -267,14 +233,19 @@ app.put('/api/return/:id', requireAdmin, (req, res) => {
     });
 });
 
-// ระบบลบประวัติการคืนที่เกิน 24 ชั่วโมงทุกชั่วโมง
+// ==========================================
+// ระบบทำงานอัตโนมัติ (Cron Jobs)
+// ==========================================
+
+// 1. ระบบลบประวัติ 24 ชม.
 cron.schedule('0 * * * *', () => {
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
     db.run(`DELETE FROM records WHERE status = 'returned' AND returnedAt < ?`, [twentyFourHoursAgo], function (err) {
         if (err) console.error('❌ Error auto-deleting:', err.message);
-        else if (this.changes > 0) console.log(`🗑️ ลบประวัติการคืนที่เกิน 24 ชม. อัตโนมัติ ${this.changes} รายการ`);
+        else if (this.changes > 0) console.log(`🗑️ ลบประวัติการคืนที่เกิน 24 ชม. อัตโนมัติสำเร็จจำนวน ${this.changes} รายการ`);
     });
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`🚀 TSU Server running at port ${PORT}`));
+// เปลี่ยน PORT เป็นค่าจาก Render หรือ 3000
+app.listen(process.env.PORT || 3000, () => console.log('🚀 TSU Server running at port ' + (process.env.PORT || 3000)));
