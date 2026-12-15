@@ -18,14 +18,14 @@ const db = new sqlite3.Database('./database.sqlite', (err) => {
 // ตั้งค่าตัวแปรระบบ (อ่านจาก Environment Variables บน Render)
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'tsu1234';
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || 'TSU_ADMIN_TOKEN_2026';
-const emailApiKey = (process.env.BREVO_API_KEY || process.env.EMAIL_API_KEY || '').trim();
-const senderEmail = (process.env.SENDER_EMAIL || process.env.GMAIL_USER || '').trim();
+const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+const senderEmail = (process.env.SENDER_EMAIL || 'onboarding@resend.dev').trim();
 const adminNotifyEmail = (process.env.NOTIFY_EMAIL || 'ruttanapol.g@tsu.ac.th').trim();
 
-if (emailApiKey && senderEmail) {
-    console.log('✅ พร้อมส่งอีเมลแจ้งเตือนผ่าน HTTPS API (พ้นบล็อก SMTP ของ Render)');
+if (resendApiKey) {
+    console.log('✅ พร้อมส่งอีเมลแจ้งเตือนผ่าน Resend API');
 } else {
-    console.warn('⚠️ ยังไม่ได้ตั้งค่า BREVO_API_KEY หรือ SENDER_EMAIL ใน Environment Variables');
+    console.warn('⚠️ ยังไม่ได้ตั้งค่า RESEND_API_KEY ใน Environment Variables');
 }
 
 async function sendBorrowNotificationEmail({
@@ -39,12 +39,14 @@ async function sendBorrowNotificationEmail({
     borrowDate,
     returnDate
 }) {
-    if (!emailApiKey || !senderEmail) return false;
+    if (!resendApiKey) return false;
 
-    const toList = [adminNotifyEmail, cleanEmail]
-        .filter(Boolean)
-        .filter((addr, idx, arr) => arr.indexOf(addr) === idx)
-        .map((email) => ({ email }));
+    const isSandboxSender = senderEmail.endsWith('@resend.dev');
+    const toList = isSandboxSender
+        ? [adminNotifyEmail].filter(Boolean)
+        : [adminNotifyEmail, cleanEmail]
+            .filter(Boolean)
+            .filter((addr, idx, arr) => arr.indexOf(addr) === idx);
 
     if (toList.length === 0) return false;
 
@@ -62,18 +64,17 @@ async function sendBorrowNotificationEmail({
         `กำหนดคืน: ${returnDate}`
     ].join('\n');
 
-    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
-            'accept': 'application/json',
-            'api-key': emailApiKey,
-            'content-type': 'application/json'
+            'Authorization': `Bearer ${resendApiKey}`,
+            'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-            sender: { name: 'ระบบยืมของ TSU', email: senderEmail },
+            from: `ระบบยืมของ TSU <${senderEmail}>`,
             to: toList,
             subject: `แจ้งเตือนการยืมอุปกรณ์: ${items}`,
-            textContent
+            text: textContent
         })
     });
 
@@ -133,7 +134,7 @@ app.post('/api/login', (req, res) => {
     }
 });
 
-// ดึงรายการอุปกรณ์และคำนวณจำนวนคงเหลือ (เปิดให้หน้าแรกดึงได้)
+// ดึงรายการอุปกรณ์และคำนวณจำนวนคงเหลือ
 app.get('/api/items', (req, res) => {
     db.all(`SELECT * FROM inventory ORDER BY id DESC`, [], (err, items) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -196,7 +197,7 @@ app.delete('/api/inventory/:id', requireAdmin, (req, res) => {
     });
 });
 
-// ยืนยันการยืมของ + ส่งอีเมลแจ้งเตือนเข้า Gmail ผ่าน HTTPS API แบบเบื้องหลัง
+// ยืนยันการยืมของ + ส่งอีเมลแจ้งเตือนผ่าน Resend API แบบเบื้องหลัง
 app.post('/api/borrow', (req, res) => {
     const {
         fullName,
@@ -225,7 +226,7 @@ app.post('/api/borrow', (req, res) => {
             if (err) return res.status(500).json({ error: err.message });
 
             const recordId = this.lastID;
-            const emailConfigured = Boolean(emailApiKey && senderEmail);
+            const emailConfigured = Boolean(resendApiKey);
             res.json({ success: true, id: recordId, emailQueued: emailConfigured });
 
             if (emailConfigured) {
@@ -241,10 +242,10 @@ app.post('/api/borrow', (req, res) => {
                     returnDate
                 })
                     .then(() => {
-                        console.log('📧 ส่งอีเมลแจ้งเตือนเข้า Gmail สำเร็จ');
+                        console.log('📧 ส่งอีเมลแจ้งเตือนผ่าน Resend สำเร็จ');
                     })
                     .catch((mailErr) => {
-                        console.error('❌ ส่งอีเมลไม่สำเร็จ:', mailErr.message);
+                        console.error('❌ ส่งอีเมล Resend ไม่สำเร็จ:', mailErr.message);
                     });
             }
         }
