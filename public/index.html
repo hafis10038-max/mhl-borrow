@@ -1,6 +1,12 @@
 <!DOCTYPE html>
 <html lang="th">
 <head>
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+<script type="text/javascript">
+   (function(){
+      emailjs.init("YSbKYDIBcQgeDC3Su");
+   })();
+</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ระบบยืมของ ฝ่ายกิจการนิสิต สำนักงานมหาวิทยาลัย</title>
@@ -11,21 +17,12 @@
 <body>
     <div class="tsu-hero-bg"></div>
     <nav class="navbar">
-        <div class="nav-brand">
-            <img src="tsu-logo.png" alt="โลโก้มหาวิทยาลัยทักษิณ" class="nav-logo-img">
-            <span>TSU Borrowing System</span>
-        </div>
+        <div class="nav-brand"><i class="fas fa-university logo-icon"></i> <span>TSU Borrowing System</span></div>
         <a href="login.html" class="admin-btn"><i class="fas fa-user-shield"></i> เจ้าหน้าที่</a>
     </nav>
 
     <header class="hero-section fade-in">
-        <div class="hero-logo-wrap">
-            <img src="tsu-logo.png" alt="โลโก้มหาวิทยาลัยทักษิณ" class="hero-logo-img">
-            <div class="hero-logo-text">
-                <div class="hero-univ-name">มหาวิทยาลัยทักษิณ</div>
-                <div class="hero-univ-sub">OFFICE OF THE UNIVERSITY / THAKSIN UNIVERSITY</div>
-            </div>
-        </div>
+        <div class="tsu-badge">OFFICE OF THE UNIVERSITY</div>
         <h1>ระบบยืมของ ฝ่ายกิจการนิสิต สำนักงานมหาวิทยาลัย</h1>
         <p>บริการยืมพัสดุและอุปกรณ์สำนักงานออนไลน์</p>
     </header>
@@ -47,7 +44,7 @@
             </div>
             <form id="borrowForm" class="styled-form">
                 <input type="hidden" id="selectedItemName">
-
+                
                 <!-- ช่องกรอกรายการอื่นๆ จะซ่อนไว้ และโผล่มาเมื่อกดเลือกการ์ด 'อื่นๆ' -->
                 <div id="otherItemContainer" style="display: none; padding: 15px; background: #f9f9f9; border-radius: 8px; border: 1px solid #ddd; margin-bottom: 15px;">
                     <div class="input-group" style="margin-bottom: 10px;">
@@ -59,8 +56,8 @@
                         <input type="number" id="otherItemQty" placeholder="เช่น 1, 2, 5" min="1">
                     </div>
                 </div>
-
-                <!-- ช่องระบุจำนวนสำหรับอุปกรณ์ปกติที่มีในระบบ -->
+                
+                <!-- 🟢 ช่องระบุจำนวนสำหรับอุปกรณ์ปกติที่มีในระบบ -->
                 <div id="regularQtyContainer" style="margin-bottom: 15px;">
                     <label style="display:block; margin-bottom:5px; font-weight:bold; color: #333;">จำนวนที่ต้องการยืม (ชิ้น) <span style="color:red">*</span></label>
                     <input type="number" id="regularBorrowQty" min="1" value="1" style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box;" required>
@@ -76,10 +73,12 @@
                 </div>
                 <div class="row-group">
                     <div class="input-group">
+                        <!-- คณะ/หน่วยงาน (บังคับพิมพ์เอง) -->
                         <label for="faculty">คณะ / หน่วยงาน <span style="color:red">*</span></label>
                         <input type="text" id="faculty" required placeholder="โปรดพิมพ์ชื่อคณะหรือหน่วยงาน">
                     </div>
                     <div class="input-group">
+                        <!-- รหัสนิสิต (ไม่บังคับ) -->
                         <label for="studentId">รหัสนิสิต (เฉพาะนิสิต)</label>
                         <input type="text" id="studentId" placeholder="เว้นว่างได้หากไม่มี">
                     </div>
