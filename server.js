@@ -27,47 +27,35 @@ if (googleScriptUrl) {
     console.warn('⚠️ ยังไม่ได้ตั้งค่า GOOGLE_SCRIPT_URL ใน Environment Variables');
 }
 
-async function sendEmailViaGoogleScript({
-    fullName,
-    cleanEmail,
-    faculty,
-    studentId,
-    phone,
-    items,
-    finalQty,
-    borrowDate,
-    returnDate
-}) {
+function getBangkokDateStr(offsetDays = 0) {
+    const now = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000);
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Bangkok',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).format(now);
+}
+
+async function postToGoogleScript({ toEmails = [], subject, text }) {
     if (!googleScriptUrl) return false;
 
-    const recipients = [adminNotifyEmail, cleanEmail]
+    const recipients = toEmails
+        .filter(Boolean)
+        .map((addr) => addr.trim())
         .filter(Boolean)
         .filter((addr, idx, arr) => arr.indexOf(addr) === idx)
         .join(', ');
 
     if (!recipients) return false;
 
-    const textContent = [
-        `มีการบันทึกคำขอยืมอุปกรณ์ใหม่ในระบบ`,
-        `----------------------------------------`,
-        `ผู้ยืม: ${fullName}`,
-        `คณะ/หน่วยงาน: ${faculty}`,
-        `รหัสนิสิต: ${studentId || '-'}`,
-        `เบอร์โทร: ${phone}`,
-        `อีเมลผู้ยืม: ${cleanEmail || '-'}`,
-        `รายการที่ยืม: ${items}`,
-        `จำนวน: ${finalQty} ชิ้น`,
-        `วันที่ยืม: ${borrowDate}`,
-        `กำหนดคืน: ${returnDate}`
-    ].join('\n');
-
     const response = await fetch(googleScriptUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             to: recipients,
-            subject: `แจ้งเตือนการยืมอุปกรณ์: ${items}`,
-            text: textContent
+            subject,
+            text
         })
     });
 
@@ -82,6 +70,144 @@ async function sendEmailViaGoogleScript({
     }
 
     return true;
+}
+
+async function sendBorrowNotificationEmail({
+    fullName,
+    cleanEmail,
+    faculty,
+    studentId,
+    phone,
+    items,
+    finalQty,
+    borrowDate,
+    returnDate
+}) {
+    const text = [
+        'มีการบันทึกคำขอยืมอุปกรณ์ใหม่ในระบบ',
+        '----------------------------------------',
+        `ผู้ยืม: ${fullName}`,
+        `คณะ/หน่วยงาน: ${faculty}`,
+        `รหัสนิสิต: ${studentId || '-'}`,
+        `เบอร์โทร: ${phone}`,
+        `อีเมลผู้ยืม: ${cleanEmail || '-'}`,
+        `รายการที่ยืม: ${items}`,
+        `จำนวน: ${finalQty} ชิ้น`,
+        `วันที่ยืม: ${borrowDate}`,
+        `กำหนดคืน: ${returnDate}`
+    ].join('\n');
+
+    return postToGoogleScript({
+        toEmails: [adminNotifyEmail, cleanEmail],
+        subject: `แจ้งเตือนการยืมอุปกรณ์: ${items}`,
+        text
+    });
+}
+
+async function sendReturnNotificationEmail(record, returnedAtIso) {
+    const text = [
+        'ยืนยันการรับคืนอุปกรณ์เรียบร้อยแล้ว',
+        '----------------------------------------',
+        `ผู้ยืม: ${record.fullName || '-'}`,
+        `คณะ/หน่วยงาน: ${record.faculty || '-'}`,
+        `รหัสนิสิต: ${record.studentId || '-'}`,
+        `เบอร์โทร: ${record.phone || '-'}`,
+        `รายการที่คืน: ${record.items || '-'}`,
+        `จำนวน: ${record.borrowQty || 1} ชิ้น`,
+        `วันที่ยืม: ${record.borrowDate || '-'}`,
+        `กำหนดคืน: ${record.returnDate || '-'}`,
+        `วันที่/เวลาที่รับคืน: ${returnedAtIso}`
+    ].join('\n');
+
+    return postToGoogleScript({
+        toEmails: [adminNotifyEmail, record.email],
+        subject: `รับคืนอุปกรณ์แล้ว: ${record.items || '-'}`,
+        text
+    });
+}
+
+async function sendDueReminderEmail(record, reminderType) {
+    let headerText = '';
+    let subjectPrefix = '';
+
+    if (reminderType === 'tomorrow') {
+        headerText = 'แจ้งเตือนล่วงหน้า: จะครบกำหนดคืนอุปกรณ์ในวันพรุ่งนี้ (เหลือเวลาอีก 1 วัน)';
+        subjectPrefix = 'แจ้งเตือนก่อนกำหนดคืน 1 วัน';
+    } else if (reminderType === 'today') {
+        headerText = 'แจ้งเตือนวันนี้: วันนี้เป็นวันกำหนดคืนอุปกรณ์ กรุณานำส่งคืนตามกำหนด';
+        subjectPrefix = 'แจ้งเตือนวันกำหนดคืน';
+    } else {
+        headerText = 'แจ้งเตือนเลยกำหนดคืน: รายการนี้เลยวันกำหนดคืนแล้ว กรุณานำอุปกรณ์มาคืนโดยด่วน';
+        subjectPrefix = 'แจ้งเตือนเลยกำหนดคืน';
+    }
+
+    const text = [
+        headerText,
+        '----------------------------------------',
+        `ผู้ยืม: ${record.fullName || '-'}`,
+        `คณะ/หน่วยงาน: ${record.faculty || '-'}`,
+        `รหัสนิสิต: ${record.studentId || '-'}`,
+        `เบอร์โทร: ${record.phone || '-'}`,
+        `อีเมลผู้ยืม: ${record.email || '-'}`,
+        `รายการที่ยืม: ${record.items || '-'}`,
+        `จำนวน: ${record.borrowQty || 1} ชิ้น`,
+        `วันที่ยืม: ${record.borrowDate || '-'}`,
+        `กำหนดคืน: ${record.returnDate || '-'}`
+    ].join('\n');
+
+    return postToGoogleScript({
+        toEmails: [adminNotifyEmail, record.email],
+        subject: `${subjectPrefix}: ${record.items || '-'}`,
+        text
+    });
+}
+
+function processDueReminders() {
+    if (!googleScriptUrl) return;
+
+    const todayStr = getBangkokDateStr(0);
+    const tomorrowStr = getBangkokDateStr(1);
+
+    db.all(`SELECT * FROM records WHERE status = 'pending'`, [], (err, rows) => {
+        if (err) {
+            console.error('❌ ดึงรายการรอคืนเพื่อแจ้งเตือนล้มเหลว:', err.message);
+            return;
+        }
+
+        rows.forEach((record) => {
+            const dueDateStr = (record.returnDate || '').trim();
+            if (!dueDateStr) return;
+            if (record.lastReminderDate === todayStr) return;
+
+            let reminderType = null;
+            if (dueDateStr === tomorrowStr) {
+                reminderType = 'tomorrow';
+            } else if (dueDateStr === todayStr) {
+                reminderType = 'today';
+            } else if (dueDateStr < todayStr) {
+                reminderType = 'overdue';
+            }
+
+            if (!reminderType) return;
+
+            sendDueReminderEmail(record, reminderType)
+                .then(() => {
+                    db.run(
+                        `UPDATE records SET lastReminderDate = ? WHERE id = ?`,
+                        [todayStr, record.id],
+                        (updateErr) => {
+                            if (updateErr) {
+                                console.error('❌ อัปเดต lastReminderDate ไม่สำเร็จ:', updateErr.message);
+                            }
+                        }
+                    );
+                    console.log(`⏰ ส่งแจ้งเตือน (${reminderType}) สำหรับรายการ #${record.id} สำเร็จ`);
+                })
+                .catch((mailErr) => {
+                    console.error(`❌ ส่งแจ้งเตือน (${reminderType}) สำหรับรายการ #${record.id} ไม่สำเร็จ:`, mailErr.message);
+                });
+        });
+    });
 }
 
 // ตารางคลังอุปกรณ์
@@ -107,10 +233,12 @@ db.run(`CREATE TABLE IF NOT EXISTS records (
     returnDate TEXT,
     photoData TEXT,
     status TEXT,
-    returnedAt TEXT
+    returnedAt TEXT,
+    lastReminderDate TEXT
 )`);
 db.run(`ALTER TABLE records ADD COLUMN returnedAt TEXT`, (err) => {});
 db.run(`ALTER TABLE records ADD COLUMN borrowQty INTEGER DEFAULT 1`, (err) => {});
+db.run(`ALTER TABLE records ADD COLUMN lastReminderDate TEXT`, (err) => {});
 
 // ล็อกอิน Admin
 app.post('/api/login', (req, res) => {
@@ -196,7 +324,7 @@ app.post('/api/borrow', (req, res) => {
         res.json({ success: true, id: recordId, emailQueued });
 
         if (emailQueued) {
-            sendEmailViaGoogleScript({
+            sendBorrowNotificationEmail({
                 fullName,
                 cleanEmail,
                 faculty,
@@ -208,10 +336,10 @@ app.post('/api/borrow', (req, res) => {
                 returnDate
             })
                 .then(() => {
-                    console.log('📧 ส่งอีเมลผ่าน Google Apps Script สำเร็จ');
+                    console.log('📧 ส่งอีเมลแจ้งเตือนการยืมผ่าน Google Apps Script สำเร็จ');
                 })
                 .catch((mailErr) => {
-                    console.error('❌ ส่งอีเมลผ่าน Google Script ไม่สำเร็จ:', mailErr.message);
+                    console.error('❌ ส่งอีเมลแจ้งเตือนการยืมไม่สำเร็จ:', mailErr.message);
                 });
         }
     });
@@ -224,12 +352,31 @@ app.get('/api/records', (req, res) => {
     });
 });
 
-// Admin กดรับคืน
+// Admin กดรับคืน + ส่งอีเมลแจ้งเตือนรับคืนแล้วแบบเบื้องหลัง
 app.put('/api/return/:id', (req, res) => {
     const returnedTime = new Date().toISOString();
-    db.run(`UPDATE records SET status = 'returned', returnedAt = ? WHERE id = ?`, [returnedTime, req.params.id], function (err) {
-        if (err) return res.status(500).json({ error: err.message });
-        res.json({ success: true });
+    const recordId = req.params.id;
+
+    db.get(`SELECT * FROM records WHERE id = ?`, [recordId], (getErr, record) => {
+        if (getErr) return res.status(500).json({ error: getErr.message });
+        if (!record) return res.status(404).json({ error: 'ไม่พบรายการยืม' });
+
+        db.run(`UPDATE records SET status = 'returned', returnedAt = ? WHERE id = ?`, [returnedTime, recordId], function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+
+            const emailQueued = Boolean(googleScriptUrl);
+            res.json({ success: true, emailQueued });
+
+            if (emailQueued) {
+                sendReturnNotificationEmail(record, returnedTime)
+                    .then(() => {
+                        console.log(`📧 ส่งอีเมลแจ้งเตือนรับคืนรายการ #${recordId} สำเร็จ`);
+                    })
+                    .catch((mailErr) => {
+                        console.error(`❌ ส่งอีเมลแจ้งเตือนรับคืนรายการ #${recordId} ไม่สำเร็จ:`, mailErr.message);
+                    });
+            }
+        });
     });
 });
 
@@ -237,7 +384,16 @@ app.put('/api/return/:id', (req, res) => {
 // ระบบทำงานอัตโนมัติ (Cron Jobs)
 // ==========================================
 
-// 1. ระบบลบประวัติ 24 ชม.
+// แจ้งเตือนทุกวันเวลา 08:00 น. ตามเวลาประเทศไทย (Asia/Bangkok)
+// ครอบคลุม: ก่อนกำหนดคืน 1 วัน, วันกำหนดคืน และแจ้งเตือนซ้ำทุกวันเมื่อเลยกำหนด
+cron.schedule('0 8 * * *', () => {
+    console.log('⏰ [08:00 เวลาไทย] เริ่มตรวจสอบรายการใกล้ถึงกำหนดคืนและเลยกำหนดคืน...');
+    processDueReminders();
+}, {
+    timezone: 'Asia/Bangkok'
+});
+
+// ระบบลบประวัติ 24 ชม.
 cron.schedule('0 * * * *', () => {
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
