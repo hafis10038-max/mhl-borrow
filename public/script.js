@@ -1,4 +1,5 @@
 document.addEventListener('DOMContentLoaded', () => {
+    
     // 1. หน้า Login
     const loginForm = document.getElementById('loginForm');
     if (loginForm) {
@@ -24,25 +25,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const itemGrid = document.getElementById('itemGrid');
     if (itemGrid) {
         loadFrontendEquipment();
-        loadSavedUserInfo();
-
+        loadSavedUserInfo(); 
+        
         const returnDateInput = document.getElementById('returnDate');
-        if (returnDateInput) returnDateInput.min = new Date().toISOString().split('T')[0];
+        if(returnDateInput) returnDateInput.min = new Date().toISOString().split('T')[0];
 
         const photoInput = document.getElementById('itemPhoto');
         let selectedFileBase64 = "";
 
-        photoInput.addEventListener('change', function (e) {
+        photoInput.addEventListener('change', function(e) {
             const file = e.target.files[0];
-            if (file) {
+            if(file) {
                 const reader = new FileReader();
-                reader.onload = function (event) {
+                reader.onload = function(event) {
                     const img = new Image();
-                    img.onload = function () {
+                    img.onload = function() {
                         const canvas = document.createElement('canvas');
                         const MAX_WIDTH = 800;
-                        const scaleSize = img.width > MAX_WIDTH ? MAX_WIDTH / img.width : 1;
-                        canvas.width = img.width * scaleSize;
+                        const scaleSize = MAX_WIDTH / img.width;
+                        canvas.width = MAX_WIDTH;
                         canvas.height = img.height * scaleSize;
 
                         const ctx = canvas.getContext('2d');
@@ -55,15 +56,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     img.src = event.target.result;
                 };
                 reader.readAsDataURL(file);
-            } else {
-                selectedFileBase64 = "";
             }
         });
 
         // ส่งข้อมูลแบบฟอร์มยืม
         document.getElementById('borrowForm').addEventListener('submit', async (e) => {
             e.preventDefault();
-            if (!selectedFileBase64) {
+            if(!selectedFileBase64) {
                 Swal.fire('เตือน', 'กรุณาแนบรูปถ่าย', 'warning');
                 return;
             }
@@ -105,19 +104,28 @@ document.addEventListener('DOMContentLoaded', () => {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(formData)
                 });
-                const data = await res.json();
+                
+                if(res.ok) {
+                    // 🟢 โค้ดส่งอีเมลแจ้งเตือนผ่าน EmailJS
+                    emailjs.send("service_hdn27nq", "template_oc53e9m", {
+                        to_email: "ruttanapol.g@tsu.ac.th",
+                        full_name: document.getElementById('fullName').value,
+                        faculty: document.getElementById('faculty').value,
+                        student_id: document.getElementById('studentId').value || '-',
+                        phone: document.getElementById('phone').value,
+                        items: finalItemName,
+                        return_date: document.getElementById('returnDate').value
+                    }).then(
+                        function(response) { console.log("ส่งเมลสำเร็จ", response); },
+                        function(error) { console.log("ส่งเมลไม่สำเร็จ", error); }
+                    );
 
-                if (res.ok && data.success) {
-                    const msg = data.emailQueued
-                        ? 'บันทึกข้อมูลเรียบร้อย ระบบกำลังส่งอีเมลแจ้งเตือน'
-                        : 'บันทึกข้อมูลเรียบร้อย';
-                    selectedFileBase64 = "";
-                    Swal.fire('สำเร็จ', msg, 'success').then(() => {
+                    Swal.fire('สำเร็จ', 'ส่งข้อมูลเรียบร้อย', 'success').then(() => {
                         cancelBorrow();
                         loadFrontendEquipment();
                     });
                 } else {
-                    Swal.fire('ข้อผิดพลาด', data.message || 'ส่งข้อมูลไม่สำเร็จ', 'error');
+                    Swal.fire('ข้อผิดพลาด', 'ส่งข้อมูลไม่สำเร็จ', 'error');
                 }
             } catch (err) {
                 Swal.fire('Error', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์', 'error');
@@ -137,11 +145,11 @@ function saveUserInfo() {
 }
 
 function loadSavedUserInfo() {
-    if (localStorage.getItem('tsu_name')) document.getElementById('fullName').value = localStorage.getItem('tsu_name');
-    if (localStorage.getItem('tsu_email')) document.getElementById('email').value = localStorage.getItem('tsu_email');
-    if (localStorage.getItem('tsu_faculty')) document.getElementById('faculty').value = localStorage.getItem('tsu_faculty');
-    if (localStorage.getItem('tsu_studentId')) document.getElementById('studentId').value = localStorage.getItem('tsu_studentId');
-    if (localStorage.getItem('tsu_phone')) document.getElementById('phone').value = localStorage.getItem('tsu_phone');
+    if(localStorage.getItem('tsu_name')) document.getElementById('fullName').value = localStorage.getItem('tsu_name');
+    if(localStorage.getItem('tsu_email')) document.getElementById('email').value = localStorage.getItem('tsu_email');
+    if(localStorage.getItem('tsu_faculty')) document.getElementById('faculty').value = localStorage.getItem('tsu_faculty');
+    if(localStorage.getItem('tsu_studentId')) document.getElementById('studentId').value = localStorage.getItem('tsu_studentId');
+    if(localStorage.getItem('tsu_phone')) document.getElementById('phone').value = localStorage.getItem('tsu_phone');
 }
 
 async function loadFrontendEquipment() {
@@ -156,7 +164,7 @@ async function loadFrontendEquipment() {
         const qtyText = item.availableCount !== undefined ? `(เหลือ ${item.availableCount} ชิ้น)` : '';
         const statusText = item.isAvailable ? `ว่างพร้อมยืม ${qtyText}` : 'ถูกยืมครบแล้ว';
         const btnState = item.isAvailable ? '' : 'disabled';
-
+        
         itemGrid.innerHTML += `
             <div class="item-card ${cardClass}" style="padding:20px; background:white; border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,0.05); display:flex; flex-direction:column; justify-content:space-between;">
                 <div>
@@ -165,7 +173,7 @@ async function loadFrontendEquipment() {
                 </div>
                 <div>
                     <div class="badge-status ${statusClass}" style="margin-bottom:10px; display:inline-block;">${statusText}</div>
-                    <button class="btn-borrow" ${btnState} onclick="selectItemToBorrow('${item.name.replace(/'/g, "\\'")}', ${item.availableCount})">ขอยืม</button>
+                    <button class="btn-borrow" ${btnState} onclick="selectItemToBorrow('${item.name}', ${item.availableCount})">ขอยืม</button>
                 </div>
             </div>
         `;
@@ -194,29 +202,29 @@ function selectItemToBorrow(name, maxAvailable = 1) {
     if (name === 'other') {
         document.getElementById('selectedItemName').value = 'other';
         document.getElementById('selectedItemTitle').innerText = 'กำลังเลือก: ระบุอุปกรณ์เอง';
+        
+        if(otherContainer) otherContainer.style.display = 'block';
+        if(otherName) otherName.required = true;
+        if(otherQty) otherQty.required = true;
 
-        if (otherContainer) otherContainer.style.display = 'block';
-        if (otherName) otherName.required = true;
-        if (otherQty) otherQty.required = true;
-
-        if (regularQtyContainer) regularQtyContainer.style.display = 'none';
-        if (regularQtyInput) regularQtyInput.required = false;
+        if(regularQtyContainer) regularQtyContainer.style.display = 'none';
+        if(regularQtyInput) regularQtyInput.required = false;
     } else {
         document.getElementById('selectedItemName').value = name;
         document.getElementById('selectedItemTitle').innerText = 'กำลังเลือก: ' + name;
-
-        if (otherContainer) otherContainer.style.display = 'none';
-        if (otherName) { otherName.required = false; otherName.value = ''; }
-        if (otherQty) { otherQty.required = false; otherQty.value = ''; }
-
-        if (regularQtyContainer) regularQtyContainer.style.display = 'block';
-        if (regularQtyInput) {
+        
+        if(otherContainer) otherContainer.style.display = 'none';
+        if(otherName) { otherName.required = false; otherName.value = ''; }
+        if(otherQty) { otherQty.required = false; otherQty.value = ''; }
+        
+        if(regularQtyContainer) regularQtyContainer.style.display = 'block';
+        if(regularQtyInput) {
             regularQtyInput.required = true;
             regularQtyInput.value = 1;
             regularQtyInput.max = maxAvailable;
         }
     }
-
+    
     document.getElementById('borrowSection').style.display = 'block';
     document.getElementById('borrowSection').scrollIntoView({ behavior: 'smooth' });
 }
@@ -225,14 +233,14 @@ function cancelBorrow() {
     document.getElementById('borrowSection').style.display = 'none';
     document.getElementById('borrowForm').reset();
     document.getElementById('photoPreviewContainer').style.display = 'none';
-
+    
     const otherContainer = document.getElementById('otherItemContainer');
     const otherName = document.getElementById('otherItemName');
     const otherQty = document.getElementById('otherItemQty');
 
-    if (otherContainer) otherContainer.style.display = 'none';
-    if (otherName) otherName.required = false;
-    if (otherQty) otherQty.required = false;
+    if(otherContainer) otherContainer.style.display = 'none';
+    if(otherName) otherName.required = false;
+    if(otherQty) otherQty.required = false;
 
     loadSavedUserInfo();
 }
@@ -242,7 +250,7 @@ async function loadAdminData() {
     const items = await invRes.json();
     const invBody = document.getElementById('inventoryTableBody');
     invBody.innerHTML = '';
-
+    
     items.forEach(i => {
         const qtyDisplay = i.quantity ? ` <small style="color:#666;">(ทั้งหมด ${i.quantity} ชิ้น)</small>` : '';
         invBody.innerHTML += `
@@ -250,8 +258,8 @@ async function loadAdminData() {
                 <td><b>${i.name}</b>${qtyDisplay}</td>
                 <td>${i.detail || '-'}</td>
                 <td style="text-align: center; min-width: 140px;">
-                    <button style="background:#ffc107; color:#000; border:none; padding:6px 12px; border-radius:4px; cursor:pointer; margin-right:5px; font-weight:bold;"
-                            onclick="editItem(${i.id}, '${i.name.replace(/'/g, "\\'")}', '${(i.detail || '').replace(/'/g, "\\'")}', ${i.quantity || 1})">แก้ไข</button>
+                    <button style="background:#ffc107; color:#000; border:none; padding:6px 12px; border-radius:4px; cursor:pointer; margin-right:5px; font-weight:bold;" 
+                            onclick="editItem(${i.id}, '${i.name}', '${i.detail || ''}', ${i.quantity || 1})">แก้ไข</button>
                     <button class="btn-del" onclick="deleteItem(${i.id})">ลบ</button>
                 </td>
             </tr>
@@ -262,13 +270,13 @@ async function loadAdminData() {
     const records = await recRes.json();
     const recBody = document.getElementById('recordsTableBody');
     recBody.innerHTML = '';
-
+    
     records.forEach(r => {
         let badge = 'pending', text = 'กำลังยืม';
         if (r.status === 'returned') { badge = 'returned'; text = 'คืนแล้ว'; }
-
-        const btnReturn = r.status !== 'returned'
-            ? `<button class="btn-action" onclick="returnItem(${r.id})">รับคืน</button>`
+        
+        const btnReturn = r.status !== 'returned' 
+            ? `<button class="btn-action" onclick="returnItem(${r.id})">รับคืน</button>` 
             : '-';
 
         recBody.innerHTML += `
@@ -301,7 +309,7 @@ async function editItem(id, oldName, oldDetail, oldQty) {
             const name = document.getElementById('edit-name').value;
             const detail = document.getElementById('edit-detail').value;
             const quantity = document.getElementById('edit-qty').value;
-            if (!name) { Swal.showValidationMessage('กรุณาใส่ชื่ออุปกรณ์'); return false; }
+            if(!name) { Swal.showValidationMessage('กรุณาใส่ชื่ออุปกรณ์'); return false; }
             return { name, detail, quantity: parseInt(quantity) || 1 };
         }
     });
@@ -312,7 +320,7 @@ async function editItem(id, oldName, oldDetail, oldQty) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(formValues)
         });
-        if (res.ok) {
+        if(res.ok) {
             Swal.fire('สำเร็จ', 'อัปเดตข้อมูลเรียบร้อย', 'success');
             loadAdminData();
         }
@@ -333,7 +341,7 @@ async function openAddItemModal() {
             const name = document.getElementById('swal-name').value;
             const detail = document.getElementById('swal-detail').value;
             const quantity = document.getElementById('swal-qty').value;
-            if (!name) { Swal.showValidationMessage('ใส่ชื่ออุปกรณ์ด้วยครับ'); return false; }
+            if(!name) { Swal.showValidationMessage('ใส่ชื่ออุปกรณ์ด้วยครับ'); return false; }
             return { name, detail, quantity: parseInt(quantity) || 1 };
         }
     });
@@ -344,7 +352,7 @@ async function openAddItemModal() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(formValues)
         });
-        if (res.ok) {
+        if(res.ok) {
             Swal.fire('สำเร็จ', 'เพิ่มเข้าสู่ระบบแล้ว', 'success');
             loadAdminData();
         }
@@ -352,7 +360,7 @@ async function openAddItemModal() {
 }
 
 async function deleteItem(id) {
-    if (confirm('ลบอุปกรณ์นี้หรือไม่?')) {
+    if(confirm('ลบอุปกรณ์นี้หรือไม่?')) {
         await fetch(`/api/inventory/${id}`, { method: 'DELETE' });
         loadAdminData();
     }
@@ -364,7 +372,7 @@ async function returnItem(id) {
     loadAdminData();
 }
 
-window.logout = function () {
+window.logout = function() {
     localStorage.removeItem('tsu_auth');
     window.location.href = 'login.html';
-};
+}
