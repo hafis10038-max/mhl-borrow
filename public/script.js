@@ -76,6 +76,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     img.src = event.target.result;
                 };
                 reader.readAsDataURL(file);
+            } else {
+                selectedFileBase64 = "";
             }
         });
 
@@ -88,7 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             saveUserInfo();
-            Swal.fire({ title: 'กำลังบันทึกและส่งแจ้งเตือน...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            Swal.fire({ title: 'กำลังบันทึกข้อมูล...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
             const selectedItemValue = document.getElementById('selectedItemName').value;
             let finalItemName = selectedItemValue;
@@ -127,15 +129,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 const data = await res.json();
 
                 if (res.ok && data.success) {
-                    const msg = data.emailSent
-                        ? 'บันทึกข้อมูลและส่งอีเมลแจ้งเตือนเรียบร้อยแล้ว'
-                        : 'บันทึกข้อมูลเรียบร้อย (ยังไม่ได้ตั้งค่าอีเมลหรือส่งอีเมลไม่สำเร็จ)';
+                    const msg = data.emailQueued
+                        ? 'บันทึกข้อมูลเรียบร้อย ระบบกำลังส่งอีเมลแจ้งเตือน'
+                        : 'บันทึกข้อมูลเรียบร้อย (ยังไม่ได้ตั้งค่าอีเมลแจ้งเตือน)';
+                    selectedFileBase64 = "";
                     Swal.fire('สำเร็จ', msg, 'success').then(() => {
                         cancelBorrow();
                         loadFrontendEquipment();
                     });
                 } else {
-                    Swal.fire('ข้อผิดพลาด', 'ส่งข้อมูลไม่สำเร็จ', 'error');
+                    Swal.fire('ข้อผิดพลาด', data.message || 'ส่งข้อมูลไม่สำเร็จ', 'error');
                 }
             } catch (err) {
                 Swal.fire('Error', 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์', 'error');
